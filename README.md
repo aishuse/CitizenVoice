@@ -1,5 +1,7 @@
 # CitizenVoice – AI-Powered Government Grievance Portal
 
+Deployed and live on AWS EC2 at http://ec2-100-31-62-17.compute-1.amazonaws.com:8501 
+
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.35+-red.svg)](https://streamlit.io)
 [![LangGraph](https://img.shields.io/badge/LangGraph-0.1.0-green.svg)](https://github.com/langchain-ai/langgraph)
