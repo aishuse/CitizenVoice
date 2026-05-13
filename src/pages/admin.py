@@ -2,7 +2,7 @@ import streamlit as st
 from src.db import supabase
 import pandas as pd
 from datetime import datetime
-from src.email import send_high_risk_email
+from email_dispatcher import send_high_risk_email
 import os
 import uuid
 from dotenv import load_dotenv
