@@ -4,8 +4,8 @@ import base64
 from datetime import datetime
 from pathlib import Path
 import sys
+import re
 
-# Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.graph import graph
@@ -17,6 +17,15 @@ from src.utils import (
     get_embedding_model,
     has_prompt_injection
 )
+
+# ---------- Helper: Detect appreciation quickly ----------
+def is_appreciation(text: str) -> bool:
+    text_lower = text.lower()
+    keywords = [
+        "beautiful", "well done", "thank", "great", "excellent", "love", 
+        "appreciate", "fantastic", "wonderful", "amazing", "good job", "proud"
+    ]
+    return any(kw in text_lower for kw in keywords)
 
 # ---------- Background image ----------
 def get_base64_of_bin_file(relative_path):
@@ -83,26 +92,16 @@ st.markdown(f"""
         font-weight: 400 !important;
         margin-left: 0.5rem !important;
     }}
-
-
-    /* If the checkbox itself is hard to see, make the box stand out */
     .stCheckbox .st-bw {{
         background-color: rgba(255,255,255,0.9) !important;
         border-radius: 3px !important;
-   }}
-   .stTextInput label, .stTextArea label {{
-        color: white !important;
-        font-size: 1.1rem !important;
-        font-weight: 500 !important;
-        margin-bottom: 0.25rem !important;
     }}
-   div[data-testid="stForm"] .stCheckbox {{
+    div[data-testid="stForm"] .stCheckbox {{
         background-color: rgba(255, 255, 255, 1);
         padding: 0.5rem 1rem;
         border-radius: 8px;
         margin-top: 0.5rem;
-   }}
-
+    }}
     footer {{
         text-align: center;
         color: white;
@@ -130,7 +129,7 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# ---------- Form (with consent checkbox) ----------
+# ---------- Form ----------
 with st.form("citizen_form", clear_on_submit=True):
     col1, col2 = st.columns(2)
     with col1:
@@ -146,34 +145,33 @@ with st.form("citizen_form", clear_on_submit=True):
         help="Mention location, dates, and any relevant details."
     )
     
-    # Consent checkbox
     consent = st.checkbox("I consent to the collection and processing of my personal data for grievance redressal as per the privacy policy.")
     
     submitted = st.form_submit_button("Submit Feedback", type="primary", use_container_width=True)
 
 # ---------- Submit handling ----------
 if submitted:
-    # 1. Consent check
+    # 1. Consent
     if not consent:
         show_highlighted_message("You must consent to proceed.", "error")
         st.stop()
     
-    # 2. Empty input check
+    # 2. Empty input
     if not complaint_text.strip():
         show_highlighted_message("Please enter your feedback before submitting.", "error")
         st.stop()
     
-    # 3. Input validation (length, gibberish, etc.)
+    # 3. Input validation
     is_valid, _ = is_valid_feedback(complaint_text)
     if not is_valid:
-        st.stop()  # error already shown inside is_valid_feedback
+        st.stop()
     
-    # 4. Prompt injection detection
+    # 4. Prompt injection
     if has_prompt_injection(complaint_text):
         show_highlighted_message("Invalid input detected. Please provide genuine feedback.", "error")
         st.stop()
     
-    # 5. Session-based rate limiting (5 submissions per hour per session)
+    # 5. Session rate limiting
     if "submission_count" not in st.session_state:
         st.session_state.submission_count = 0
         st.session_state.first_submission_time = datetime.now()
@@ -184,13 +182,21 @@ if submitted:
             show_highlighted_message("Too many submissions. Please try again later.", "error")
             st.stop()
         else:
-            # Reset after 1 hour
             st.session_state.submission_count = 0
             st.session_state.first_submission_time = datetime.now()
     
-    # 6. Semantic duplicate check
-    existing = find_similar_ticket(complaint_text, threshold=0.85)
+    # ---------- Check if it's an appreciation (skip duplicate detection) ----------
+    appreciation_flag = is_appreciation(complaint_text)
+    
+    if appreciation_flag:
+        # Skip duplicate check entirely
+        existing = None
+    else:
+        # Only check for duplicates for non‑appreciation
+        existing = find_similar_ticket(complaint_text, threshold=0.85)
+    
     if existing:
+        # Duplicate found (only for complaints/suggestions)
         new_freq = existing['frequency'] + 1
         current_reports = existing.get('related_reports', [])
         if isinstance(current_reports, str):
@@ -215,11 +221,10 @@ if submitted:
             f"✅ This issue has been reported {new_freq} times. Your report added to Ticket #{existing['ticket_id']}.",
             "info"
         )
-        # Increment submission count even for duplicates
         st.session_state.submission_count += 1
         st.stop()
     
-    # 7. Create new ticket
+    # ---------- Create new ticket ----------
     ticket_id = f"CV-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     
     initial_state = {
@@ -278,14 +283,18 @@ if submitted:
                 "embedding": embedding
             }).execute()
             
-            show_highlighted_message(f"Ticket ID: {ticket_id} – Your feedback has been recorded.", "success")
+            # ---------- Custom message for appreciation ----------
+            if final_state.get("intent") == "Appreciation" or appreciation_flag:
+                show_highlighted_message("🙏 Thank you for your kind words and appreciation!", "success")
+            else:
+                show_highlighted_message(f"Ticket ID: {ticket_id} – Your feedback has been recorded.", "success")
             
+            # Additional follow-up for high risk
             if final_state.get("risk_level") == "high":
                 show_highlighted_message("This is a high‑priority complaint and will be reviewed soon.", "warning")
-            else:
+            elif final_state.get("intent") not in ["Appreciation"]:
                 show_highlighted_message("Your feedback has been automatically categorised. No further action needed.", "info")
             
-            # Increment submission count after successful submission
             st.session_state.submission_count += 1
                 
         except Exception as e:
